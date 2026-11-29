@@ -1055,7 +1055,7 @@ sqascii_ReadSequence(ESL_SQFILE *sqfp, ESL_SQ *sq)
  *            with <esl_sq_Reuse()> to continue reading the next
  *            sequence in the file, or it can set a negative <W> as a
  *            signal to read windows from the reverse complement
- *            (Crick) strand. Reverse complement reading only works
+ *            (minus) strand. Reverse complement reading only works
  *            for nucleic acid sequence. 
  *            
  *            If you read the reverse complement strand, you must read
@@ -1066,7 +1066,7 @@ sqascii_ReadSequence(ESL_SQFILE *sqfp, ESL_SQ *sq)
  *            start of the next sequence record; the caller should now
  *            <Reuse()> the <sq>, and the next <esl_sqio_ReadWindow()>
  *            call must have a positive <W>, corresponding to starting
- *            to read the Watson strand of the next sequence.
+ *            to read the plus strand of the next sequence.
  *
  *            Note that the <ReadWindow()> interface is designed for
  *            an idiom of sequential reading of complete sequences in
@@ -1092,7 +1092,7 @@ sqascii_ReadSequence(ESL_SQFILE *sqfp, ESL_SQ *sq)
  *            and strand, and <sq> now contains an empty info-only
  *            structure (annotation and <L> are valid). Before calling
  *            <esl_sqio_ReadWindow()> again, caller will either want
- *            to make <W> negative (to start reading the Crick strand
+ *            to make <W> negative (to start reading the minus strand
  *            of the current sequence), or it will want to reset the
  *            <sq> (with <esl_sq_Reuse()>) to go on the next sequence.
  *            

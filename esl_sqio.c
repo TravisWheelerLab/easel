@@ -438,7 +438,7 @@ esl_sqio_ReadSequence(ESL_SQFILE *sqfp, ESL_SQ *sq)
  *            with <esl_sq_Reuse()> to continue reading the next
  *            sequence in the file, or it can set a negative <W> as a
  *            signal to read windows from the reverse complement
- *            (Crick) strand. Reverse complement reading only works
+ *            (minus) strand. Reverse complement reading only works
  *            for nucleic acid sequence. 
  *            
  *            If you read the reverse complement strand, you must read
@@ -449,7 +449,7 @@ esl_sqio_ReadSequence(ESL_SQFILE *sqfp, ESL_SQ *sq)
  *            start of the next sequence record; the caller should now
  *            <Reuse()> the <sq>, and the next <esl_sqio_ReadWindow()>
  *            call must have a positive <W>, corresponding to starting
- *            to read the Watson strand of the next sequence.
+ *            to read the plus strand of the next sequence.
  *
  *            Note that the <ReadWindow()> interface is designed for
  *            an idiom of sequential reading of complete sequences in
@@ -475,7 +475,7 @@ esl_sqio_ReadSequence(ESL_SQFILE *sqfp, ESL_SQ *sq)
  *            and strand, and <sq> now contains an empty info-only
  *            structure (annotation and <L> are valid). Before calling
  *            <esl_sqio_ReadWindow()> again, caller will either want
- *            to make <W> negative (to start reading the Crick strand
+ *            to make <W> negative (to start reading the minus strand
  *            of the current sequence), or it will want to reset the
  *            <sq> (with <esl_sq_Reuse()>) to go on the next sequence.
  *            
@@ -1515,7 +1515,7 @@ main(int argc, char **argv)
   int            bufsize  = esl_opt_GetInteger(go, "-B");
   int            C        = esl_opt_GetInteger(go, "-C");
   int            W        = esl_opt_GetInteger(go, "-W");
-  int            do_crick = esl_opt_GetBoolean(go, "-2");
+  int            do_minus = esl_opt_GetBoolean(go, "-2");
   int            n        = 0;
   int64_t        magic    = 0;
   int64_t        nr       = 0;
@@ -1564,8 +1564,8 @@ main(int argc, char **argv)
       while ((wstatus = esl_sqio_ReadWindow(sqfp, C, W, sq)) != eslEOF)
 	{ 
 	  if        (wstatus == eslEOD) {
-	    if (!do_crick || W < 0) { n++; esl_sq_Reuse(sq); }
-	    if (do_crick)           { W = -W; }
+	    if (!do_minus || W < 0) { n++; esl_sq_Reuse(sq); }
+	    if (do_minus)           { W = -W; }
 	    continue;
 	  } else if (wstatus != eslOK) esl_fatal("Error: %s", esl_sqfile_GetErrorBuf(sqfp));
 	  nr += sq->W;
