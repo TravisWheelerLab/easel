@@ -74,8 +74,8 @@ typedef struct esl_gencode_workstate_s {
   ESL_ORF_BLOCK *orf_block; // block to hold ORFs
 
   /* one-time configuration information (from options) */
-  int     do_watson;         // TRUE|FALSE:  TRUE if we translate the top strand
-  int     do_crick;          // TRUE|FALSE:  TRUE if we translate the reverse complement strand
+  int     do_plus;           // TRUE|FALSE:  TRUE if we translate the plus (top) strand
+  int     do_minus;          // TRUE|FALSE:  TRUE if we translate the minus (reverse complement) strand
   int     using_initiators;  // TRUE|FALSE : TRUE if -m or -M, only valid initiators can start an ORF, and initiator codon always translates to Met
   int     minlen;            // >=0: minimum orf length that process_orf will deal with
   FILE   *outfp;             // default stdout: where to write output ORF data

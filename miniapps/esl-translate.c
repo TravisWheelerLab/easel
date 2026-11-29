@@ -23,13 +23,13 @@ do_by_sequences(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQFILE *sqfp
     {
       if (sq->n < 3) continue;
 
-      if (wrk->do_watson) {
+      if (wrk->do_plus) {
         esl_gencode_ProcessStart(gcode, wrk, sq);
         esl_gencode_ProcessPiece(gcode, wrk, sq);
         esl_gencode_ProcessEnd(wrk, sq);
       }
 
-      if (wrk->do_crick) {
+      if (wrk->do_minus) {
         esl_sq_ReverseComplement(sq);
         esl_gencode_ProcessStart(gcode, wrk, sq);
         esl_gencode_ProcessPiece(gcode, wrk, sq);
@@ -62,10 +62,10 @@ do_by_windows(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQFILE *sqfp)
     {
       if (wstatus == eslEOD)
 	{
-	  if ( (windowsize > 0 && wrk->do_watson) || (windowsize < 0 && wrk->do_crick))
+	  if ( (windowsize > 0 && wrk->do_plus) || (windowsize < 0 && wrk->do_minus))
 	    esl_gencode_ProcessEnd(wrk, sq);
 
-	  if (windowsize > 0 && ! wrk->do_crick) { esl_sq_Reuse(sq); continue; } // Don't switch to revcomp if we don't need do. Allows -W --watson to work on nonrewindable streams
+	  if (windowsize > 0 && ! wrk->do_minus) { esl_sq_Reuse(sq); continue; } // Don't switch to revcomp if we don't need do. Allows -W --watson to work on nonrewindable streams
 	  if (windowsize < 0) esl_sq_Reuse(sq);             // Do not Reuse the sq on the switch from watson to crick; ReadWindow needs sq->L
 	  windowsize = -windowsize;                         // switch to other strand.
 	  continue;
@@ -81,11 +81,11 @@ do_by_windows(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQFILE *sqfp)
       if (sq->C == 0) 
 	{
 	  if (sq->n < 3) continue; // DNA sequence too short; skip it, don't even bother to revcomp, go to next sequence.
-	  if ( (windowsize > 0 && wrk->do_watson) || (windowsize < 0 && wrk->do_crick))
+	  if ( (windowsize > 0 && wrk->do_plus) || (windowsize < 0 && wrk->do_minus))
 	    esl_gencode_ProcessStart(gcode, wrk, sq);
 	}
 
-      if ( (windowsize > 0 && wrk->do_watson) || (windowsize < 0 && wrk->do_crick))      
+      if ( (windowsize > 0 && wrk->do_plus) || (windowsize < 0 && wrk->do_minus))      
 	esl_gencode_ProcessPiece(gcode, wrk, sq);
     }
   esl_sq_Destroy(sq);
@@ -193,6 +193,8 @@ main(int argc, char **argv)
    * one-time config info from options
    */
   wrk = esl_gencode_WorkstateCreate(go, gcode);
+  wrk->do_plus  = (esl_opt_GetBoolean(go, "--crick")  ? FALSE : TRUE);
+  wrk->do_minus = (esl_opt_GetBoolean(go, "--watson") ? FALSE : TRUE);
 
 
   /* The two styles of main processing loop:
