@@ -761,7 +761,7 @@ esl_gencode_WorkstateCreate(ESL_GETOPTS *go, ESL_GENCODE *gcode)
 
   wrk->orf_block           = NULL;
 
-  wrk->do_plus          = TRUE;   /* esl-translate sets these from --watson/--crick */
+  wrk->do_plus          = TRUE;   /* esl-translate sets these from --strand */
   wrk->do_minus         = TRUE;
   wrk->using_initiators = ((esl_opt_GetBoolean(go, "-m") || esl_opt_GetBoolean(go, "-M")) ? TRUE : FALSE);
   wrk->minlen           = esl_opt_GetInteger(go, "-l");

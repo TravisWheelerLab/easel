@@ -3,6 +3,8 @@
  */
 #include "esl_config.h"
 
+#include <string.h>
+
 #include "easel.h"
 #include "esl_alphabet.h"
 #include "esl_gencode.h"
@@ -65,8 +67,8 @@ do_by_windows(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQFILE *sqfp)
 	  if ( (windowsize > 0 && wrk->do_plus) || (windowsize < 0 && wrk->do_minus))
 	    esl_gencode_ProcessEnd(wrk, sq);
 
-	  if (windowsize > 0 && ! wrk->do_minus) { esl_sq_Reuse(sq); continue; } // Don't switch to revcomp if we don't need do. Allows -W --watson to work on nonrewindable streams
-	  if (windowsize < 0) esl_sq_Reuse(sq);             // Do not Reuse the sq on the switch from watson to crick; ReadWindow needs sq->L
+	  if (windowsize > 0 && ! wrk->do_minus) { esl_sq_Reuse(sq); continue; } // Don't switch to revcomp if we don't need do. Allows -W --strand plus to work on nonrewindable streams
+	  if (windowsize < 0) esl_sq_Reuse(sq);             // Do not Reuse the sq on the switch from plus to minus; ReadWindow needs sq->L
 	  windowsize = -windowsize;                         // switch to other strand.
 	  continue;
 	}
@@ -106,8 +108,7 @@ static ESL_OPTIONS options[] = {
   { "-M",         eslARG_NONE,    FALSE, NULL, NULL, NULL,  NULL, "-m",  "ORFs must start with allowed initiation codon", 0 },
   { "-W",         eslARG_NONE,    FALSE, NULL, NULL, NULL,  NULL, NULL,  "use windowed, memory-efficient seq reading",    0 },
   { "--informat", eslARG_STRING,  FALSE, NULL, NULL, NULL,  NULL, NULL,  "specify that input file is in format <s>",      0 },
-  { "--watson",   eslARG_NONE,    FALSE, NULL, NULL, NULL,  NULL, NULL,  "only translate top strand",                     0 },
-  { "--crick",    eslARG_NONE,    FALSE, NULL, NULL, NULL,  NULL, NULL,  "only translate bottom strand",                  0 },
+  { "--strand",   eslARG_STRING, "both", NULL, NULL, NULL,  NULL, NULL,  "translate only forward strand 'plus' or reverse complement strand 'minus'", 0 },
   {  0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 };
 static char usage[]  = "[-options] <seqfile>";
@@ -123,6 +124,7 @@ main(int argc, char **argv)
   ESL_GENCODE   *gcode       = NULL;
   ESL_GENCODE_WORKSTATE *wrk    = NULL;
   char          *seqfile     = NULL;
+  char          *strand      = NULL;
   int            informat    = eslSQFILE_UNKNOWN;
   ESL_SQFILE    *sqfp        = NULL;
   int            status;
@@ -173,12 +175,6 @@ main(int argc, char **argv)
   else if (status == eslEFORMAT)   esl_fatal("Failed to recognize format of sequence file %s", seqfile);
   else if (status != eslOK)        esl_fatal("Failure in opening sequence file %s; code %d", seqfile, status);
 
-  /* A limitation. The esl_sqio_ReadWindow() interface needs to use SSI positioning
-   * to read reverse complement, and that doesn't work on nonrewindable streams.
-   */
-  if ( esl_opt_GetBoolean(go, "-W") && ! esl_sqfile_IsRewindable(sqfp) && ! esl_opt_GetBoolean(go, "--watson"))
-    esl_fatal("esl-translate can't read reverse complement from a nonrewindable stream (stdin pipe, .gz file, etc).");
-
   /* Set up the genetic code. Default = NCBI 1, the standard code; allow ORFs to start at any aa
    */
   gcode = esl_gencode_Create(nt_abc, aa_abc);
@@ -193,8 +189,17 @@ main(int argc, char **argv)
    * one-time config info from options
    */
   wrk = esl_gencode_WorkstateCreate(go, gcode);
-  wrk->do_plus  = (esl_opt_GetBoolean(go, "--crick")  ? FALSE : TRUE);
-  wrk->do_minus = (esl_opt_GetBoolean(go, "--watson") ? FALSE : TRUE);
+  strand = esl_opt_GetString(go, "--strand");
+  if      (strcmp(strand, "both")  == 0) { wrk->do_plus = TRUE;  wrk->do_minus = TRUE;  }
+  else if (strcmp(strand, "plus")  == 0) { wrk->do_plus = TRUE;  wrk->do_minus = FALSE; }
+  else if (strcmp(strand, "minus") == 0) { wrk->do_plus = FALSE; wrk->do_minus = TRUE;  }
+  else esl_fatal("Unrecognized argument for --strand ('%s'). Only 'both', 'plus', and 'minus' allowed.", strand);
+
+  /* A limitation. The esl_sqio_ReadWindow() interface needs to use SSI positioning
+   * to read reverse complement, and that doesn't work on nonrewindable streams.
+   */
+  if ( esl_opt_GetBoolean(go, "-W") && ! esl_sqfile_IsRewindable(sqfp) && wrk->do_minus)
+    esl_fatal("esl-translate can't read reverse complement from a nonrewindable stream (stdin pipe, .gz file, etc).");
 
 
   /* The two styles of main processing loop:

@@ -250,7 +250,7 @@ either
 .I seqfile
 must be a file,
 or you must use
-.I \-\-watson
+.I "\-\-strand plus"
 to limit translation to the top strand.
 
 
@@ -283,12 +283,15 @@ is case-insensitive (\fBfasta\fR or \fBFASTA\fR both work).
 
 
 .TP
-.B \-\-watson
-Only translate the top strand.
-
-.TP
-.B \-\-crick
-Only translate the bottom strand.
+.BI \-\-strand " <s>"
+Translate only one strand:
+.B plus
+for the top strand,
+.B minus
+for the bottom (reverse complement) strand.
+The default,
+.BR both ,
+translates both strands.
 
 
 
