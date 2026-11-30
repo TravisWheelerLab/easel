@@ -750,6 +750,7 @@ esl_gencode_WorkstateCreate(ESL_GETOPTS *go, ESL_GENCODE *gcode)
       wrk->in_orf[f]      = FALSE;
 	  wrk->degen_cnt[f]   = 0;
 	  wrk->last_basic[f]  = 0;
+      wrk->unk_cnt[f]     = 0;
     }
 
   wrk->apos             = 1;
@@ -968,6 +969,7 @@ esl_gencode_ProcessStart(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ 
       wrk->in_orf[f]     = FALSE;
       wrk->degen_cnt[f]  = 0;
       wrk->last_basic[f] = 0;
+      wrk->unk_cnt[f]    = 0;
     }
   wrk->frame      = 0;
   wrk->codon      = 0;
@@ -1005,12 +1007,15 @@ esl_gencode_ProcessPiece(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ 
        */
       if (wrk->inval > 0) // degenerate codon: always translates to X
       {
+        int has_unk = (   esl_abc_XIsUnknown(gcode->nt_abc, sq->dsq[rpos])
+                       || esl_abc_XIsUnknown(gcode->nt_abc, sq->dsq[rpos+1])
+                       || esl_abc_XIsUnknown(gcode->nt_abc, sq->dsq[rpos+2]));
+
         aa = gcode->aa_abc->Kp - 3;  // X: codon contains non-canonical base, result is always unknown
         wrk->degen_cnt[frame]++;
+        wrk->unk_cnt[frame] = (has_unk ? wrk->unk_cnt[frame] + 1 : 0);
         if (! wrk->in_orf[frame]
-            && ! esl_abc_XIsUnknown(gcode->nt_abc, sq->dsq[rpos])
-            && ! esl_abc_XIsUnknown(gcode->nt_abc, sq->dsq[rpos+1])
-            && ! esl_abc_XIsUnknown(gcode->nt_abc, sq->dsq[rpos+2])
+            && ! has_unk
             && esl_gencode_IsInitiator(gcode, sq->dsq+rpos))
           {
             if (wrk->using_initiators) aa = esl_abc_DigitizeSymbol(gcode->aa_abc, 'M');
@@ -1023,6 +1028,7 @@ esl_gencode_ProcessPiece(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ 
       {
         aa = gcode->basic[wrk->codon];                             // If we know the digitized codon has no degeneracy, translation is a simple lookup
         wrk->degen_cnt[frame]  = 0;
+        wrk->unk_cnt[frame]    = 0;
         wrk->last_basic[frame] = 1 + psq[frame]->n;
         if (gcode->is_initiator[wrk->codon] && ! wrk->in_orf[frame])
           {
@@ -1049,7 +1055,7 @@ esl_gencode_ProcessPiece(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ 
         if (psq[frame]->n + 2 > psq[frame]->salloc)
           esl_sq_Grow(psq[frame], /*opt_nsafe=*/NULL);
         psq[frame]->dsq[1 + psq[frame]->n] = aa;
-        if(wrk->degen_cnt[frame] > 30) {
+        if(wrk->degen_cnt[frame] > eslGENCODE_MAXDEGEN) {
           psq[frame]->n = wrk->last_basic[frame];
 		  wrk->degen_cnt[frame]  = 0;
 		  wrk->last_basic[frame] = 0;
@@ -1058,6 +1064,18 @@ esl_gencode_ProcessPiece(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ 
           frame = wrk->frame;          
         }
         else psq[frame]->n++;
+      }
+
+      /* After more than eslGENCODE_MAXDEGEN codons in a row with an
+       * unknown base, any ORF in this frame has ended and none can begin
+       * inside the run. Starting the degenerate-codon counts over makes
+       * the frame's state independent of where translation started.
+       */
+      if (wrk->unk_cnt[frame] > eslGENCODE_MAXDEGEN)
+      {
+        ESL_DASSERT1(( ! wrk->in_orf[frame] ));
+        wrk->degen_cnt[frame]  = 0;
+        wrk->last_basic[frame] = 0;
       }
 
       /* Advance +1 */

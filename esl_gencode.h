@@ -51,6 +51,11 @@ extern ESL_ORF_BLOCK *esl_gencode_OrfBlockCreate (int count);
 extern void           esl_gencode_OrfBlockReuse  (ESL_ORF_BLOCK *block);
 extern void           esl_gencode_OrfBlockDestroy(ESL_ORF_BLOCK *block);
 
+/* An ORF ends after more than this many consecutive codons with a
+ * non-canonical base.
+ */
+#define eslGENCODE_MAXDEGEN 30
+
 /* struct esl_gencode_workstate_s
  *   keeps state in DNA sequence <sq>, allowing us to process a sequence
  *   either in a single gulp (using ReadSeq) or in overlapping windows
@@ -64,6 +69,7 @@ typedef struct esl_gencode_workstate_s {
   int8_t  in_orf[3];     // TRUE|FALSE: TRUE if we're growing an ORF in this frame
   int     degen_cnt[3];	 // per frame count of consecutive degenerate amnios
   int     last_basic[3]; // per frame location of the last canonical amino
+  int     unk_cnt[3];    // per frame count of consecutive codons containing an unknown base
   int     apos;          // 1..L:  current nucleotide we're on (starting a codon) in <sq>
   int     frame;         // 0..2:  which frame <apos> is in
   int     codon;         // 0..63: Digitized codon for apos,apos+1,apos+2
