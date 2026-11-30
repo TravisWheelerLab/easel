@@ -508,6 +508,12 @@ esl_sqio_ReadWindow(ESL_SQFILE *sqfp, int C, int W, ESL_SQ *sq)
  * Purpose:   Reads a block of sequences from open sequence file <sqfp> into 
  *            <sqBlock>.
  *
+ *            With <long_target>, the first window read from each
+ *            sequence is <margin> residues longer than it would
+ *            otherwise be, and later windows are unchanged. So every
+ *            window that stops short of the end of its sequence ends
+ *            <margin> residues past where it would end with no margin.
+ *
  * Returns:   <eslOK> on success; the new sequence is stored in <sqBlock>.
  * 
  *            Returns <eslEOF> when there is no sequence left in the
@@ -522,9 +528,9 @@ esl_sqio_ReadWindow(ESL_SQFILE *sqfp, int C, int W, ESL_SQ *sq)
  *            <eslEINCONCEIVABLE> on internal error.
  */
 int
-esl_sqio_ReadBlock(ESL_SQFILE *sqfp, ESL_SQ_BLOCK *sqBlock, int max_residues, int max_sequences, int max_init_window, int long_target)
+esl_sqio_ReadBlock(ESL_SQFILE *sqfp, ESL_SQ_BLOCK *sqBlock, int max_residues, int max_sequences, int max_init_window, int long_target, int margin)
 {
-  return sqfp->read_block(sqfp, sqBlock, max_residues, max_sequences, max_init_window, long_target);
+  return sqfp->read_block(sqfp, sqBlock, max_residues, max_sequences, max_init_window, long_target, margin);
 }
 
 /* Function:  esl_sqio_Parse()
