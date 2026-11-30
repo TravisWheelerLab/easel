@@ -956,12 +956,15 @@ esl_gencode_ProcessOrf(ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq)
   return status;
 }
 
-void
-esl_gencode_ProcessStart(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq)
+/* process_start()
+ * Initialize <wrk> to translate the residues <dsq[1..]>, which lie on
+ * one strand of <sq>. <apos> is the coordinate of <dsq[1]>, counted
+ * on <sq> as esl_gencode_ProcessStart() counts it.
+ */
+static void
+process_start(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq, const ESL_DSQ *dsq, int apos)
 {
   int f;
- 
-  ESL_DASSERT1(( sq->n >= 3 ));
 
   for (f = 0; f < 3; f++)
     {
@@ -975,15 +978,26 @@ esl_gencode_ProcessStart(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ 
   wrk->codon      = 0;
   wrk->inval      = 0;
   wrk->is_revcomp = (sq->end > sq->start ? FALSE : TRUE  );   // this test fails for seqs of length 1, but we know that L>=3
-  wrk->apos       = (wrk->is_revcomp ?     sq->L : 1     );
+  wrk->apos       = apos;
 
-  if (esl_abc_XIsCanonical(gcode->nt_abc, sq->dsq[1])) wrk->codon += 4 * sq->dsq[1]; else wrk->inval = 1;
-  if (esl_abc_XIsCanonical(gcode->nt_abc, sq->dsq[2])) wrk->codon +=     sq->dsq[2]; else wrk->inval = 2;
+  if (esl_abc_XIsCanonical(gcode->nt_abc, dsq[1])) wrk->codon += 4 * dsq[1]; else wrk->inval = 1;
+  if (esl_abc_XIsCanonical(gcode->nt_abc, dsq[2])) wrk->codon +=     dsq[2]; else wrk->inval = 2;
+}
+
+void
+esl_gencode_ProcessStart(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq)
+{
+  ESL_DASSERT1(( sq->n >= 3 ));
+  process_start(gcode, wrk, sq, sq->dsq, (sq->end > sq->start ? 1 : sq->L));
 }
 
 
-int
-esl_gencode_ProcessPiece(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq)
+/* process_piece()
+ * Translate the residues <dsq[1..n]> of <sq>, continuing from the
+ * state in <wrk>.
+ */
+static int
+process_piece(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq, const ESL_DSQ *dsq, int64_t n)
 {
   ESL_DSQ  aa;
   int      rpos;
@@ -995,11 +1009,11 @@ esl_gencode_ProcessPiece(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ 
   psq[2] = wrk->psq[2];
   frame  = wrk->frame;
 
-  for (rpos = 1; rpos <= sq->n-2; rpos++)
+  for (rpos = 1; rpos <= n-2; rpos++)
     {
       wrk->codon = (wrk->codon * 4) & 63;
 
-      if   ( esl_abc_XIsCanonical(gcode->nt_abc, sq->dsq[rpos+2])) wrk->codon += sq->dsq[rpos+2];
+      if   ( esl_abc_XIsCanonical(gcode->nt_abc, dsq[rpos+2])) wrk->codon += dsq[rpos+2];
       else wrk->inval = 3;
 
       /* Translate the current codon starting at <pos>;
@@ -1007,16 +1021,16 @@ esl_gencode_ProcessPiece(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ 
        */
       if (wrk->inval > 0) // degenerate codon: always translates to X
       {
-        int has_unk = (   esl_abc_XIsUnknown(gcode->nt_abc, sq->dsq[rpos])
-                       || esl_abc_XIsUnknown(gcode->nt_abc, sq->dsq[rpos+1])
-                       || esl_abc_XIsUnknown(gcode->nt_abc, sq->dsq[rpos+2]));
+        int has_unk = (   esl_abc_XIsUnknown(gcode->nt_abc, dsq[rpos])
+                       || esl_abc_XIsUnknown(gcode->nt_abc, dsq[rpos+1])
+                       || esl_abc_XIsUnknown(gcode->nt_abc, dsq[rpos+2]));
 
         aa = gcode->aa_abc->Kp - 3;  // X: codon contains non-canonical base, result is always unknown
         wrk->degen_cnt[frame]++;
         wrk->unk_cnt[frame] = (has_unk ? wrk->unk_cnt[frame] + 1 : 0);
         if (! wrk->in_orf[frame]
             && ! has_unk
-            && esl_gencode_IsInitiator(gcode, sq->dsq+rpos))
+            && esl_gencode_IsInitiator(gcode, dsq+rpos))
           {
             if (wrk->using_initiators) aa = esl_abc_DigitizeSymbol(gcode->aa_abc, 'M');
             psq[frame]->start  = wrk->apos;
@@ -1086,17 +1100,21 @@ esl_gencode_ProcessPiece(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ 
   return eslOK;
 }
 
-
 int
-esl_gencode_ProcessEnd(ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq)
+esl_gencode_ProcessPiece(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq)
+{
+  return process_piece(gcode, wrk, sq, sq->dsq, sq->n);
+}
+
+
+/* process_end()
+ * Terminate the ORFs still growing in all three frames.
+ */
+static int
+process_end(ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq)
 {
   int f;
- 
-  /* Done with the sequence. Now terminate all the orfs we were working on.
-   * <apos> is sitting at L-1 (or 2, if revcomp) and we're in some <frame>
-   * there.
-   */
-  ESL_DASSERT1(( (wrk->is_revcomp && wrk->apos == 2) || (! wrk->is_revcomp && wrk->apos == sq->L-1) ));
+
   for (f = 0; f < 3; f++) // f counts 0..2, but it is *not* the <frame> index; <frame> is stateful
     {
       esl_gencode_ProcessOrf(wrk, sq);
@@ -1104,6 +1122,49 @@ esl_gencode_ProcessEnd(ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq)
       wrk->frame = (wrk->frame + 1) % 3;
     }
   return eslOK;
+}
+
+int
+esl_gencode_ProcessEnd(ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq)
+{
+  /* Done with the sequence. Now terminate all the orfs we were working on.
+   * <apos> is sitting at L-1 (or 2, if revcomp) and we're in some <frame>
+   * there.
+   */
+  ESL_DASSERT1(( (wrk->is_revcomp && wrk->apos == 2) || (! wrk->is_revcomp && wrk->apos == sq->L-1) ));
+  return process_end(wrk, sq);
+}
+
+
+/* Function:  esl_gencode_ProcessRange()
+ * Synopsis:  Translate part of a nucleotide sequence.
+ *
+ * Purpose:   Translate residues <i..j> of <sq> in all three frames, as
+ *            ProcessStart(), ProcessPiece() and ProcessEnd() would
+ *            translate a sequence that consisted of just those
+ *            residues. ORF coordinates are positions in all of <sq>,
+ *            the same as when the whole of <sq> is translated. <sq>
+ *            is the top strand, or a reverse-complemented copy (end <
+ *            start); <i> and <j> index its residues in either case.
+ *
+ * Args:      gcode - genetic code
+ *            wrk   - translation workstate
+ *            sq    - digital nucleotide sequence, with <sq->L> set
+ *            i, j  - first and last residue to translate, 1 <= i, j-i >= 2, j <= sq->n
+ *
+ * Returns:   <eslOK> on success.
+ *
+ * Throws:    <eslEMEM> on allocation failure.
+ */
+int
+esl_gencode_ProcessRange(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq, int64_t i, int64_t j)
+{
+  int status;
+
+  ESL_DASSERT1(( i >= 1 && j - i >= 2 && j <= sq->n ));
+  process_start(gcode, wrk, sq, sq->dsq + i - 1, (sq->end > sq->start ? i : sq->L - i + 1));
+  if ((status = process_piece(gcode, wrk, sq, sq->dsq + i - 1, j - i + 1)) != eslOK) return status;
+  return process_end(wrk, sq);
 }
 
 
