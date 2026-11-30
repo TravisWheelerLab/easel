@@ -1030,7 +1030,7 @@ process_piece(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq, const 
         wrk->unk_cnt[frame] = (has_unk ? wrk->unk_cnt[frame] + 1 : 0);
         if (! wrk->in_orf[frame]
             && ! has_unk
-            && esl_gencode_IsInitiator(gcode, dsq+rpos))
+            && esl_gencode_IsInitiator(gcode, (ESL_DSQ *) dsq+rpos))
           {
             if (wrk->using_initiators) aa = esl_abc_DigitizeSymbol(gcode->aa_abc, 'M');
             psq[frame]->start  = wrk->apos;
@@ -1133,6 +1133,101 @@ esl_gencode_ProcessEnd(ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq)
    */
   ESL_DASSERT1(( (wrk->is_revcomp && wrk->apos == 2) || (! wrk->is_revcomp && wrk->apos == sq->L-1) ));
   return process_end(wrk, sq);
+}
+
+
+/* Function:  esl_gencode_FindRestart()
+ * Synopsis:  Find where to start translating so that ORFs crossing a point are whole.
+ *
+ * Purpose:   Look back from position <E> of the nucleotide sequence
+ *            <dsq>, no further than position <lo>, for the closest
+ *            reset in each of the six frames: three on the top strand
+ *            and three on the bottom strand, read on <dsq> by the
+ *            position of a codon's first base mod 3. A reset is a stop
+ *            codon in <gcode>, or more than eslGENCODE_MAXDEGEN
+ *            consecutive codons that each contain an unknown base, and
+ *            it must lie entirely at or before <E>.
+ *
+ *            In <reset[f]>, return the position of the first base of
+ *            the reset in frame <f> = <strand*3 + (codon position mod
+ *            3)> (strand 0 = top, 1 = bottom), or -1 if the frame has
+ *            no reset in <lo..E>. For a top-strand ORF the codon
+ *            position is its <start>; for a bottom-strand ORF,
+ *            <start-2>.
+ *
+ *            In <*ret_p>, return the leftmost reset, or <lo> if a frame
+ *            has none. Translating both strands from <*ret_p> gives the
+ *            same ORFs to the right of the reset in each frame as
+ *            translating from the start of the sequence, so every ORF
+ *            that extends past <E> is translated whole.
+ *
+ *            On the bottom strand, translation of a window that ends
+ *            at <E> meets the same resets first, so <reset[3..5]> also
+ *            mark where that window's own translation of each bottom
+ *            frame stops depending on what lies past <E>.
+ *
+ * Args:      gcode       - genetic code
+ *            dsq         - digital nucleotide sequence, top strand
+ *            lo          - leftmost position to look at, >= 1
+ *            E           - position to look back from
+ *            reset       - RETURN: reset in each frame, or -1; caller provides [6]
+ *            ret_p       - RETURN: where to start translating
+ *
+ * Returns:   <eslOK>.
+ */
+int
+esl_gencode_FindRestart(const ESL_GENCODE *gcode, const ESL_DSQ *dsq, int64_t lo, int64_t E, int64_t *reset, int64_t *ret_p)
+{
+  int8_t  stop_top[64];   // codon c is a stop on the top strand
+  int8_t  stop_bot[64];   // codon c, read on the bottom strand, is a stop
+  int     unk[3] = { 0, 0, 0 };
+  int     nfound = 0;
+  int64_t p, t;
+  int     c, f, ph;
+
+  for (c = 0; c < 64; c++)
+    {
+      int rc = 16 * (3 - c % 4) + 4 * (3 - (c / 4) % 4) + (3 - c / 16);
+      stop_top[c] = esl_abc_XIsNonresidue(gcode->aa_abc, gcode->basic[c]);
+      stop_bot[c] = esl_abc_XIsNonresidue(gcode->aa_abc, gcode->basic[rc]);
+    }
+  for (f = 0; f < 6; f++) reset[f] = -1;
+
+  for (t = E - 2; t >= lo && nfound < 6; t--)
+    {
+      ph = t % 3;
+      if (esl_abc_XIsCanonical(gcode->nt_abc, dsq[t])   &&
+          esl_abc_XIsCanonical(gcode->nt_abc, dsq[t+1]) &&
+          esl_abc_XIsCanonical(gcode->nt_abc, dsq[t+2]))
+        {
+          c = 16 * dsq[t] + 4 * dsq[t+1] + dsq[t+2];
+          unk[ph] = 0;
+          if (reset[ph]   < 0 && stop_top[c]) { reset[ph]   = t; nfound++; }
+          if (reset[3+ph] < 0 && stop_bot[c]) { reset[3+ph] = t; nfound++; }
+        }
+      else
+        {
+          if (esl_abc_XIsUnknown(gcode->nt_abc, dsq[t])   ||
+              esl_abc_XIsUnknown(gcode->nt_abc, dsq[t+1]) ||
+              esl_abc_XIsUnknown(gcode->nt_abc, dsq[t+2])) unk[ph]++;
+          else                                             unk[ph] = 0;
+
+          if (unk[ph] > eslGENCODE_MAXDEGEN)
+            {
+              if (reset[ph]   < 0) { reset[ph]   = t; nfound++; }
+              if (reset[3+ph] < 0) { reset[3+ph] = t; nfound++; }
+            }
+        }
+    }
+
+  p = E;
+  for (f = 0; f < 6; f++)
+    {
+      if      (reset[f] < 0) p = lo;
+      else if (reset[f] < p) p = reset[f];
+    }
+  *ret_p = p;
+  return eslOK;
 }
 
 
@@ -1291,6 +1386,145 @@ utest_ReadWrite(void)
   esl_alphabet_Destroy(aa_abc);
 }
 
+
+/* utest_Windows()
+ * Translating a sequence window by window, each window starting where
+ * esl_gencode_FindRestart() says, and keeping each ORF only in the
+ * window that owns it, must give exactly the ORFs of translating the
+ * whole sequence at once.
+ *
+ * A window ending at E owns a top-strand ORF if the last base of the
+ * codon after it (end+3) lies after the previous window's end and at
+ * or before E. It owns a bottom-strand ORF if the ORF's start lies
+ * after the previous window's reset in its frame and before its own;
+ * past the reset, the window's translation depends on sequence it
+ * doesn't have. A frame with no reset back to the start of the
+ * sequence has its boundary at 0.
+ */
+static int
+utest_orfcmp(const void *a, const void *b)
+{
+  const ESL_ORF *x = a, *y = b;
+  if (x->start != y->start) return (x->start < y->start ? -1 : 1);
+  if (x->end   != y->end)   return (x->end   < y->end   ? -1 : 1);
+  return 0;
+}
+
+static void
+utest_Windows(ESL_RANDOMNESS *rng, ESL_GENCODE_WORKSTATE *wrk, ESL_GENCODE *gcode)
+{
+  char           msg[]  = "esl_gencode :: windowed translation unit test failed";
+  const char    *sym    = "ACGTACGTACGTACGTACGTRY";
+  ESL_ORF_BLOCK *whole  = esl_gencode_OrfBlockCreate(16);
+  ESL_ORF_BLOCK *win    = esl_gencode_OrfBlockCreate(16);
+  ESL_ORF_BLOCK *kept   = esl_gencode_OrfBlockCreate(16);
+  int            ntrials = 200;
+  int            t, strand, k;
+
+  for (t = 0; t < ntrials; t++)
+    {
+      int64_t L   = 200 + esl_rnd_Roll(rng, 5000);
+      int64_t inf = L + 10;
+      char   *seq = NULL;
+      ESL_SQ *sq[2];
+      int64_t x;
+
+      /* random sequence with occasional N runs, some of them long */
+      if ((seq = malloc(L+1)) == NULL) esl_fatal(msg);
+      for (x = 0; x < L; x++) seq[x] = (esl_rnd_Roll(rng, 100) == 0) ? 'N' : sym[esl_rnd_Roll(rng, 22)];
+      for (k = esl_rnd_Roll(rng, 4); k > 0; k--)
+        {
+          int64_t a = esl_rnd_Roll(rng, L);
+          int64_t b = a + esl_rnd_Roll(rng, 200);
+          if (b > L) b = L;
+          for (x = a; x < b; x++) seq[x] = 'N';
+        }
+      seq[L] = '\0';
+
+      sq[0] = esl_sq_CreateFrom("seq", seq, NULL, NULL, NULL);
+      if (esl_sq_Digitize(gcode->nt_abc, sq[0]) != eslOK) esl_fatal(msg);
+      sq[0]->start = 1; sq[0]->end = L; sq[0]->L = L;
+      sq[1] = esl_sq_CreateDigital(gcode->nt_abc);
+      esl_sq_Copy(sq[0], sq[1]);
+      esl_sq_ReverseComplement(sq[1]);
+      sq[1]->L = L;
+
+      for (strand = 0; strand < 2; strand++)
+        {
+          int64_t prevE = 0, E, tbeg = 1, p;
+          int64_t reset[6], bound[3], prevbound[3] = { 0, 0, 0 };
+          int     f;
+
+          esl_gencode_OrfBlockReuse(whole);
+          wrk->orf_block = whole;
+          esl_gencode_ProcessStart(gcode, wrk, sq[strand]);
+          esl_gencode_ProcessPiece(gcode, wrk, sq[strand]);
+          esl_gencode_ProcessEnd(wrk, sq[strand]);
+
+          esl_gencode_OrfBlockReuse(kept);
+          while (prevE < L)
+            {
+              E = prevE + 3 + esl_rnd_Roll(rng, 1500);
+              if (E > L) E = L;
+
+              esl_gencode_OrfBlockReuse(win);
+              wrk->orf_block = win;
+              if (E - tbeg >= 2) {
+                if (strand == 0) esl_gencode_ProcessRange(gcode, wrk, sq[0], tbeg, E);
+                else             esl_gencode_ProcessRange(gcode, wrk, sq[1], L - E + 1, L - tbeg + 1);
+              }
+              if (E < L) {
+                if (esl_gencode_FindRestart(gcode, sq[0]->dsq, 1, E, reset, &p) != eslOK) esl_fatal(msg);
+                for (f = 0; f < 3; f++) bound[f] = (reset[3+f] < 0 ? 0 : reset[3+f]);
+              }
+              else for (f = 0; f < 3; f++) bound[f] = inf;
+
+              /* copy the ORFs this window owns, residues included, into <kept> */
+              for (k = 0; k < win->count; k++)
+                {
+                  ESL_ORF *o = win->list + k;
+                  int      owned;
+
+                  if (strand == 0) owned = (o->end + 3 > prevE && (o->end + 3 <= E || E == L));
+                  else             owned = (o->start > prevbound[(o->start-2)%3] && o->start < bound[(o->start-2)%3]);
+                  if (owned)
+                    {
+                      ESL_SQ *tmp = esl_sq_CreateDigital(gcode->aa_abc);
+                      esl_sq_GrowTo(tmp, o->n);
+                      memcpy(tmp->dsq, o->dsq, o->n + 2);
+                      tmp->n     = o->n;
+                      tmp->start = o->start;
+                      tmp->end   = o->end;
+                      if (orf_block_add(kept, tmp) != eslOK) esl_fatal(msg);
+                      esl_sq_Destroy(tmp);
+                    }
+                }
+
+              if (E < L) tbeg = p;
+              for (f = 0; f < 3; f++) prevbound[f] = bound[f];
+              prevE = E;
+            }
+
+          if (kept->count != whole->count) esl_fatal("%s: %d ORFs windowed, %d whole", msg, kept->count, whole->count);
+          qsort(kept->list,  kept->count,  sizeof(ESL_ORF), utest_orfcmp);
+          qsort(whole->list, whole->count, sizeof(ESL_ORF), utest_orfcmp);
+          for (k = 0; k < whole->count; k++)
+            {
+              ESL_ORF *a = whole->list + k, *b = kept->list + k;
+              if (a->start != b->start || a->end != b->end || a->n != b->n) esl_fatal(msg);
+              if (memcmp(a->dsq + 1, b->dsq + 1, a->n) != 0)                 esl_fatal(msg);
+            }
+        }
+      esl_sq_Destroy(sq[0]);
+      esl_sq_Destroy(sq[1]);
+      free(seq);
+    }
+  wrk->orf_block = NULL;
+  esl_gencode_OrfBlockDestroy(whole);
+  esl_gencode_OrfBlockDestroy(win);
+  esl_gencode_OrfBlockDestroy(kept);
+}
+
 #endif /*eslGENCODE_TESTDRIVE*/
 
 
@@ -1302,11 +1536,54 @@ utest_ReadWrite(void)
 #include "esl_config.h"
 
 #include "esl_gencode.h"
+#include "esl_getopts.h"
+#include "esl_random.h"
+#include "esl_sq.h"
+
+static ESL_OPTIONS options[] = {
+  /* name  type          default  env  range toggles reqs incomp  help                             docgroup*/
+  { "-h",  eslARG_NONE,   FALSE, NULL, NULL,  NULL,  NULL, NULL, "show brief help on version and usage", 0 },
+  { "-s",  eslARG_INT,      "0", NULL, NULL,  NULL,  NULL, NULL, "set random number seed to <n>",        0 },
+  { "-l",  eslARG_INT,     "20", NULL, NULL,  NULL,  NULL, NULL, "minimum ORF length",                   0 },
+  { "-m",  eslARG_NONE,   FALSE, NULL, NULL,  NULL,  NULL, "-M", "ORFs must initiate with AUG only",     0 },
+  { "-M",  eslARG_NONE,   FALSE, NULL, NULL,  NULL,  NULL, "-m", "ORFs must start with allowed initiation codon", 0 },
+  {  0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+};
 
 int 
 main(int argc, char **argv)
 {
+  ESL_GETOPTS           *go     = esl_getopts_CreateDefaultApp(options, 0, argc, argv, "unit test driver for gencode module", "[-options]");
+  ESL_RANDOMNESS        *rng    = esl_randomness_Create(esl_opt_GetInteger(go, "-s"));
+  ESL_ALPHABET          *nt_abc = esl_alphabet_Create(eslDNA);
+  ESL_ALPHABET          *aa_abc = esl_alphabet_Create(eslAMINO);
+  ESL_GENCODE           *gcode  = esl_gencode_Create(nt_abc, aa_abc);
+  ESL_GENCODE_WORKSTATE *wrk    = esl_gencode_WorkstateCreate(go, gcode);
+  int                    tables[3] = { 1, 2, 6 };
+  int                    i, m;
+
+  fprintf(stderr, "## %s\n", argv[0]);
+  fprintf(stderr, "#  rng seed = %" PRIu32 "\n", esl_randomness_GetSeed(rng));
+
   utest_ReadWrite();
+  for (i = 0; i < 3; i++)
+    for (m = 0; m < 3; m++)   // initiators as with no option, -m, -M
+      {
+        if (esl_gencode_Set(gcode, tables[i]) != eslOK) esl_fatal("gencode Set failed");
+        if      (m == 0) esl_gencode_SetInitiatorAny(gcode);
+        else if (m == 1) esl_gencode_SetInitiatorOnlyAUG(gcode);
+        wrk->using_initiators = (m > 0);
+        utest_Windows(rng, wrk, gcode);
+      }
+
+  fprintf(stderr, "#  status = ok\n");
+
+  esl_gencode_WorkstateDestroy(wrk);
+  esl_gencode_Destroy(gcode);
+  esl_alphabet_Destroy(nt_abc);
+  esl_alphabet_Destroy(aa_abc);
+  esl_randomness_Destroy(rng);
+  esl_getopts_Destroy(go);
   return eslOK;
 }
 #endif /*eslGENCODE_TESTDRIVE*/
