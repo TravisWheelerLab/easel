@@ -45,7 +45,7 @@ static int   sqascii_Read           (ESL_SQFILE *sqfp, ESL_SQ *sq);
 static int   sqascii_ReadInfo       (ESL_SQFILE *sqfp, ESL_SQ *sq);
 static int   sqascii_ReadSequence   (ESL_SQFILE *sqfp, ESL_SQ *sq);
 static int   sqascii_ReadWindow     (ESL_SQFILE *sqfp, int C, int W, ESL_SQ *sq);
-static int   sqascii_ReadBlock      (ESL_SQFILE *sqfp, ESL_SQ_BLOCK *sqBlock, int max_residues, int max_sequences, int max_init_window, int long_target);
+static int   sqascii_ReadBlock      (ESL_SQFILE *sqfp, ESL_SQ_BLOCK *sqBlock, int max_residues, int max_sequences, int max_init_window, int long_target, int margin);
 static int   sqascii_Echo           (ESL_SQFILE *sqfp, const ESL_SQ *sq, FILE *ofp);
 
 static int   sqascii_IsRewindable   (const ESL_SQFILE *sqfp);
@@ -1441,6 +1441,10 @@ sqascii_ReadWindow(ESL_SQFILE *sqfp, int C, int W, ESL_SQ *sq)
  *            sequence from a file and reruns a program on it (and all
  *            else remains equal).
  *
+ *            If <long_target> is true, the first window read from each
+ *            sequence is <margin> residues longer than described above;
+ *            later windows of the same sequence are unchanged.
+ *
  * Returns:   <eslOK> on success; the new sequence is stored in <sqBlock>.
  * 
  *            Returns <eslEOF> when there is no sequence left in the
@@ -1455,7 +1459,7 @@ sqascii_ReadWindow(ESL_SQFILE *sqfp, int C, int W, ESL_SQ *sq)
  *            <eslEINCONCEIVABLE> on internal error.
  */
 static int
-sqascii_ReadBlock(ESL_SQFILE *sqfp, ESL_SQ_BLOCK *sqBlock, int max_residues, int max_sequences, int max_init_window, int long_target)
+sqascii_ReadBlock(ESL_SQFILE *sqfp, ESL_SQ_BLOCK *sqBlock, int max_residues, int max_sequences, int max_init_window, int long_target, int margin)
 {
   int     i = 0;
   int     size = 0;
@@ -1542,7 +1546,7 @@ sqascii_ReadBlock(ESL_SQFILE *sqfp, ESL_SQ_BLOCK *sqBlock, int max_residues, int
        * which can result in a window with ~2*max_residues ... or we can end up with absurdly
        * short fragments at the end of blocks
        */
-      int request_size = (max_init_window) ? max_residues : ESL_MAX(max_residues-size, max_residues * .05);
+      int request_size = ((max_init_window) ? max_residues : ESL_MAX(max_residues-size, max_residues * .05)) + margin;
 
       esl_sq_Reuse(tmpsq);
       esl_sq_Reuse(sqBlock->list + i);

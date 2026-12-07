@@ -51,6 +51,11 @@ extern ESL_ORF_BLOCK *esl_gencode_OrfBlockCreate (int count);
 extern void           esl_gencode_OrfBlockReuse  (ESL_ORF_BLOCK *block);
 extern void           esl_gencode_OrfBlockDestroy(ESL_ORF_BLOCK *block);
 
+/* An ORF ends after more than this many consecutive codons with a
+ * non-canonical base.
+ */
+#define eslGENCODE_MAXDEGEN 30
+
 /* struct esl_gencode_workstate_s
  *   keeps state in DNA sequence <sq>, allowing us to process a sequence
  *   either in a single gulp (using ReadSeq) or in overlapping windows
@@ -64,6 +69,7 @@ typedef struct esl_gencode_workstate_s {
   int8_t  in_orf[3];     // TRUE|FALSE: TRUE if we're growing an ORF in this frame
   int     degen_cnt[3];	 // per frame count of consecutive degenerate amnios
   int     last_basic[3]; // per frame location of the last canonical amino
+  int     unk_cnt[3];    // per frame count of consecutive codons containing an unknown base
   int     apos;          // 1..L:  current nucleotide we're on (starting a codon) in <sq>
   int     frame;         // 0..2:  which frame <apos> is in
   int     codon;         // 0..63: Digitized codon for apos,apos+1,apos+2
@@ -81,6 +87,47 @@ typedef struct esl_gencode_workstate_s {
   FILE   *outfp;             // default stdout: where to write output ORF data
   int     outformat;         // default eslSQFILE_FASTA: sqfile format to write ORFs in
 } ESL_GENCODE_WORKSTATE;
+
+/* Where a window of a nucleotide sequence is translated, and which of its
+ * ORFs it owns, in positions on its sequence. esl_gencode_ReadBlock() reads
+ * a long sequence as overlapping windows, so an ORF near a cut appears in
+ * two of them; each ORF is owned by exactly one. A window owns a top-strand
+ * ORF if the last base of the codon after it lies in (prev_trans_end,
+ * trans_end], or past <trans_end> when the window reaches the sequence end
+ * or the ORF's frame is in <top_nostop>. It owns a bottom-strand ORF if the
+ * ORF's start lies in (bot_lo, bot_hi] for its frame. Frames are indexed by
+ * the position of a codon's first base mod 3: a top ORF's start, a bottom
+ * ORF's start-2.
+ */
+typedef struct {
+  int64_t trans_start;          // first position translated
+  int64_t trans_end;            // last position translated, and the end of the window's own part
+  int64_t prev_trans_end;       // the previous window's trans_end, or 0
+  int     at_seq_end;           // TRUE if the window reaches the end of its sequence
+  int8_t  top_nostop[3];        // top frames with no reset within eslGENCODE_RESTART_CAP of the end: their ORFs past trans_end are kept here, in two pieces
+  int64_t bot_lo[3], bot_hi[3]; // per frame, the bottom-strand ORF starts the window owns
+} ESL_GENCODE_BOUNDS;
+
+/* What esl_gencode_ReadBlock() carries from one block to the next: the
+ * sequences read so far and, when a window continues into the next block,
+ * that window, the residues of overlap, and the next window's translation
+ * start and ownership bounds (see ESL_GENCODE_BOUNDS).
+ */
+typedef struct {
+  int64_t nseqs;                // sequences read so far
+  ESL_SQ *window;               // the last window read, kept when it continues
+  int     complete;             // FALSE if the last window continues
+  int     C;                    // residues of overlap
+  int64_t trans_start;          // the next window's trans_start
+  int64_t prev_trans_end;       // the next window's prev_trans_end
+  int64_t bot_lo[3];            // the next window's bot_lo
+} ESL_GENCODE_CARRY;
+
+/* How far back from a window's end esl_gencode_ReadBlock() looks for a reset
+ * in each frame. An ORF longer than this that crosses a window end is kept
+ * in two pieces.
+ */
+#define eslGENCODE_RESTART_CAP 120000
 
 /* Create/Destroy workstate */
 extern void esl_gencode_WorkstateDestroy(ESL_GENCODE_WORKSTATE *wrk);
@@ -112,6 +159,14 @@ extern int esl_gencode_ProcessOrf(ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq);
 extern void esl_gencode_ProcessStart(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq);
 extern int esl_gencode_ProcessPiece(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq);
 extern int esl_gencode_ProcessEnd(ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq);
+extern int esl_gencode_FindRestart(const ESL_GENCODE *gcode, const ESL_DSQ *dsq, int64_t lo, int64_t E, int64_t *reset, int64_t *ret_p);
+extern int esl_gencode_ProcessRange(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq, int64_t i, int64_t j);
+
+/* Reading and translating long sequences in windows */
+extern ESL_GENCODE_CARRY *esl_gencode_CarryCreate(const ESL_ALPHABET *nt_abc);
+extern void               esl_gencode_CarryDestroy(ESL_GENCODE_CARRY *carry);
+extern int                esl_gencode_ReadBlock(const ESL_GENCODE *gcode, ESL_SQFILE *sqfp, ESL_GENCODE_CARRY *carry, ESL_SQ_BLOCK *block, ESL_GENCODE_BOUNDS *bounds, int max_residues, int margin);
+extern int                esl_gencode_ProcessWindow(ESL_GENCODE *gcode, ESL_GENCODE_WORKSTATE *wrk, ESL_SQ *sq, const ESL_GENCODE_BOUNDS *bounds);
 
 
 #endif	/*eslGENCODE_INCLUDED*/
