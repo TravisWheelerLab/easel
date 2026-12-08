@@ -765,12 +765,12 @@ esl_sqio_DecodeFormat(int fmt)
  *            desired sequence record.
  *            
  *            Only normal sequence files can be positioned to a
- *            nonzero offset. If <sqfp> corresponds to a standard
- *            input stream or gzip -dc stream, it may not be
- *            repositioned. If <sqfp> corresponds to a multiple
- *            sequence alignment file, the only legal <offset>
- *            is 0, to rewind the file to the beginning and 
- *            be able to read the entire thing again.
+ *            nonzero offset. A standard input stream can't be
+ *            repositioned at all. For a gzipped file or a multiple
+ *            sequence alignment file, the only legal <offset> is 0,
+ *            to rewind the file to the beginning and be able to
+ *            read the entire thing again; a gzipped file is rewound
+ *            by closing its gzip -dc pipe and starting a new one.
  *            
  *            After <esl_sqfile_Position()> is called on a nonzero
  *            <offset>, other bookkeeping information is unknown.
@@ -784,8 +784,9 @@ esl_sqio_DecodeFormat(int fmt)
  * Throws:    <eslESYS> if the fseeko() or fread() call fails.
  *            <eslEMEM> on (re-)allocation failure.
  *            <eslEINVAL> if the <sqfp> is not positionable.
- *            <eslENOTFOUND> if in trying to rewind an alignment file  
- *              by closing and reopening it, the open fails.
+ *            <eslENOTFOUND> if in trying to rewind an alignment file
+ *              or gzipped file by closing and reopening it, the
+ *              open fails.
  *            On errors, the state of <sqfp> is indeterminate, and
  *            it should not be used again.
  */

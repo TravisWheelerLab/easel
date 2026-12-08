@@ -448,12 +448,12 @@ sqascii_GuessFileFormat(ESL_SQFILE *sqfp, int *ret_fmt)
  *            desired sequence record.
  *            
  *            Only normal sequence files can be positioned to a
- *            nonzero offset. If <sqfp> corresponds to a standard
- *            input stream or gzip -dc stream, it may not be
- *            repositioned. If <sqfp> corresponds to a multiple
- *            sequence alignment file, the only legal <offset>
- *            is 0, to rewind the file to the beginning and 
- *            be able to read the entire thing again.
+ *            nonzero offset. A standard input stream can't be
+ *            repositioned at all. For a gzipped file or a multiple
+ *            sequence alignment file, the only legal <offset> is 0,
+ *            to rewind the file to the beginning and be able to
+ *            read the entire thing again; a gzipped file is rewound
+ *            by closing its gzip -dc pipe and starting a new one.
  *            
  *            After <esl_sqfile_Position()> is called on a nonzero
  *            <offset>, <sqfp->linenumber> and other bookkeeping
@@ -468,8 +468,9 @@ sqascii_GuessFileFormat(ESL_SQFILE *sqfp, int *ret_fmt)
  * Throws:    <eslESYS> if the fseeko() or fread() call fails.
  *            <eslEMEM> on (re-)allocation failure.
  *            <eslEINVAL> if the <sqfp> is not positionable.
- *            <eslENOTFOUND> if in trying to rewind an alignment file  
- *              by closing and reopening it, the open fails.
+ *            <eslENOTFOUND> if in trying to rewind an alignment file
+ *              or gzipped file by closing and reopening it, the
+ *              open fails.
  *            On errors, the state of <sqfp> is indeterminate, and
  *            it should not be used again.
  */
@@ -481,7 +482,7 @@ sqascii_Position(ESL_SQFILE *sqfp, off_t offset)
   ESL_SQASCII_DATA *ascii = &sqfp->data.ascii;
 
   if (ascii->do_stdin)                  ESL_EXCEPTION(eslEINVAL, "can't Position() in standard input");
-  if (ascii->do_gzip)                   ESL_EXCEPTION(eslEINVAL, "can't Position() in a gzipped file");
+  if (ascii->do_gzip && offset > 0)     ESL_EXCEPTION(eslEINVAL, "can't use esl_sqfile_Position() w/ nonzero offset on a gzipped file");
   if (offset < 0)                       ESL_EXCEPTION(eslEINVAL, "bad offset");
   if (offset > 0 && ascii->afp != NULL) ESL_EXCEPTION(eslEINVAL, "can't use esl_sqfile_Position() w/ nonzero offset on MSA file");
 
@@ -506,6 +507,20 @@ sqascii_Position(ESL_SQFILE *sqfp, off_t offset)
     }
   else/* normal case: unaligned sequence file */
     {
+#ifdef HAVE_POPEN
+      if (ascii->do_gzip)
+        { /* gzipped file: close the gzip -dc pipe and start a new one */
+          char *cmd = NULL;
+
+          pclose(ascii->fp);
+          ascii->fp = NULL;
+          if ((status = esl_sprintf(&cmd, "gzip -dc %s", sqfp->filename)) != eslOK) return status;
+          ascii->fp = popen(cmd, "r");
+          free(cmd);
+          if (ascii->fp == NULL) ESL_EXCEPTION(eslENOTFOUND, "failed to reopen gzipped file");
+        }
+      else
+#endif
       if (fseeko(ascii->fp, offset, SEEK_SET) != 0) ESL_EXCEPTION(eslESYS, "fseeko() failed");
 
       ascii->currpl     = -1;
@@ -693,12 +708,13 @@ sqascii_GuessAlphabet(ESL_SQFILE *sqfp, int *ret_type)
  *
  * Purpose:   Returns <TRUE> if <sqfp> can be rewound (positioned 
  *            to an offset of zero), in order to read it a second
- *            time.
+ *            time. Only a standard input stream can't be; a
+ *            gzipped file is rewound by restarting its gzip -dc
+ *            pipe.
  */
 static int
 sqascii_IsRewindable(const ESL_SQFILE *sqfp)
 {
-  if (sqfp->data.ascii.do_gzip  == TRUE) return FALSE;
   if (sqfp->data.ascii.do_stdin == TRUE) return FALSE;
   return TRUE;
 }
