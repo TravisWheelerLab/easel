@@ -108,7 +108,7 @@ static ESL_OPTIONS options[] = {
   { "-M",         eslARG_NONE,    FALSE, NULL, NULL, NULL,  NULL, "-m",  "ORFs must start with allowed initiation codon", 0 },
   { "-W",         eslARG_NONE,    FALSE, NULL, NULL, NULL,  NULL, NULL,  "use windowed, memory-efficient seq reading",    0 },
   { "--informat", eslARG_STRING,  FALSE, NULL, NULL, NULL,  NULL, NULL,  "specify that input file is in format <s>",      0 },
-  { "--strand",   eslARG_STRING, "both", NULL, NULL, NULL,  NULL, NULL,  "translate only forward strand 'plus' or reverse complement strand 'minus'", 0 },
+  { "--strand",   eslARG_STRING, "both", NULL, NULL, NULL,  NULL, NULL,  "translate one strand: 'plus' or 'minus' (revcomp)", 0 },
   {  0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 };
 static char usage[]  = "[-options] <seqfile>";
